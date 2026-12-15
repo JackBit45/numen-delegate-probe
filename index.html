@@ -6,30 +6,35 @@ body{font-family:sans-serif;margin:16px;line-height:1.55;background:#0d1117;colo
 .card{max-width:560px;margin:auto;background:#161b22;border:1px solid #30363d;border-radius:16px;padding:20px}
 button{display:block;width:100%;padding:18px;margin:14px 0;font-size:18px;font-weight:700;border:0;border-radius:12px;background:#2ea043;color:#fff}
 button:disabled{background:#444}
+#copy{background:#1f6feb;display:none}
 pre{white-space:pre-wrap;word-break:break-all;background:#010409;color:#3fb950;padding:12px;border-radius:10px;min-height:120px;font-size:13px}
 .warn{background:#3d2e00;border:1px solid #d29922;padding:10px;border-radius:10px}
 li{margin:4px 0}
 </style></head>
 <body><div class="card">
 <h2>🤖 Agent Begok untuk Numen</h2>
-<p>Satu kali aktifkan, setelah itu Begok menjalankan task Numen harian sendiri — <b>tanpa approve berulang</b> sampai 22 Des 2026.</p>
+<p>Satu kali sign, setelah itu Begok menjalankan task Numen harian sendiri — <b>tanpa approve berulang</b> sampai 22 Des 2026.</p>
 <ul>
 <li>Wallet: harus berakhiran <b>6f6a</b></li>
 <li>Jaringan: <b>GIWA Sepolia testnet (91342)</b> saja</li>
 <li>Batas on-chain: hanya kontrak Numen, maks 0,05 test ETH/transaksi, 0,06/hari</li>
 <li>Bisa dicabut kapan saja; tidak ada dana asli, tidak minta seed</li>
+<li>Ini hanya <b>sign authorization</b>, bukan transaksi/kirim dana</li>
 </ul>
 <p class="warn"><b>JANGAN approve</b> bila Ambire menunjukkan Ethereum/mainnet atau wallet selain …6f6a.</p>
-<button id="go">Aktifkan Agent Begok (sekali tap)</button>
+<button id="go">Sign Agent Begok (sekali tap)</button>
+<button id="copy">Salin hasil</button>
 <pre id="log">Buka di Chrome → koneksi ke app Ambire → tap tombol di atas.</pre>
 </div>
 <script>
 const DELEGATE='0xeFD4A104C9Eb430c7184A0AD70bEf8C6a4D305B5';
 const CHAIN='0x164ce'; // 91342
-const btn=document.getElementById('go');
+const btn=document.getElementById('go'), copyBtn=document.getElementById('copy');
+let resultText='';
 const log=m=>{document.getElementById('log').textContent+='\n'+m;};
 async function rpc(method,params){const r=await fetch('https://sepolia-rpc.giwa.io/',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});const j=await r.json();if(j.error)throw new Error(j.error.message);return j.result;}
 async function delegated(acct){const code=await rpc('eth_getCode',[acct,'latest']);return code.toLowerCase()==='0xef0100'+DELEGATE.slice(2).toLowerCase();}
+copyBtn.onclick=async()=>{try{await navigator.clipboard.writeText(resultText);log('(tersalin — paste ke chat Begok sekarang)');}catch(e){log('salin manual baris JSON di atas');}};
 btn.onclick=async()=>{
   btn.disabled=true;
   try{
@@ -47,34 +52,38 @@ btn.onclick=async()=>{
     }
     if(chain.toLowerCase()!==CHAIN)throw new Error('STOP chain aktif '+parseInt(chain,16)+' bukan GIWA Sepolia 91342 — jangan approve apa pun');
     log('chain GIWA Sepolia OK');
-    if(await delegated(acct)){log('✅ Agent Begok SUDAH aktif — tidak perlu approve lagi.');btn.textContent='Agent aktif ✅';return;}
-    const nonce=await rpc('eth_getTransactionCount',[acct,'latest']);
-    log('approve sekali di Ambire sekarang…');
-    // Jalur utama: satu transaksi type-4, Ambire menandatangani authorization-nya sendiri.
-    try{
-      const tx=await window.ethereum.request({method:'eth_sendTransaction',params:[{
-        from:acct,to:acct,value:'0x0',type:'0x4',
-        authorizationList:[{chainId:CHAIN,address:DELEGATE,nonce}]
-      }]});
-      log('tx terkirim '+tx+' — menunggu konfirmasi…');
-      for(let i=0;i<30;i++){await new Promise(r=>setTimeout(r,2000));if(await delegated(acct)){log('✅ Agent Begok AKTIF. Harian jalan sendiri tanpa approve.');btn.textContent='Agent aktif ✅';return;}}
-      log('tx terkirim tapi delegasi belum terbaca — kirim hash tx ini ke Begok: '+tx);return;
-    }catch(e1){
-      log('jalur transaksi langsung gagal ('+(e1.message||e1)+'), coba sign authorization…');
+    if(await delegated(acct)){log('✅ Agent Begok SUDAH aktif — tidak perlu sign lagi.');btn.textContent='Agent aktif ✅';return;}
+    const nonceHex=await rpc('eth_getTransactionCount',[acct,'latest']);
+    const nonce=parseInt(nonceHex,16);
+    log('nonce '+nonce+' — approve sign sekali di Ambire sekarang…');
+    // Langsung wallet_signAuthorization. Jalur eth_sendTransaction+authorizationList
+    // TIDAK dipakai: Ambire membuang authorizationList-nya (terbukti tx 0xb8ae…37b48).
+    const attempts=[
+      {chainId:CHAIN,address:DELEGATE,nonce:nonceHex},
+      {chainId:91342,address:DELEGATE,nonce},
+      [{chainId:CHAIN,address:DELEGATE,nonce:nonceHex}],
+      [{chainId:91342,address:DELEGATE,nonce}]
+    ];
+    let sig=null,lastErr=null;
+    for(const params of attempts){
+      try{sig=await window.ethereum.request({method:'wallet_signAuthorization',params});break;}
+      catch(e){
+        lastErr=e;
+        if(e&&e.code===4001)throw new Error('sign dibatalkan di Ambire');
+        log('format ditolak ('+(e.message||e)+'), coba format lain…');
+      }
     }
-    // Cadangan: sign authorization, hasil disalin untuk Begok pasang on-chain.
-    let sig;
-    try{sig=await window.ethereum.request({method:'wallet_signAuthorization',params:{chainId:CHAIN,address:DELEGATE,nonce}});}
-    catch(e2){sig=await window.ethereum.request({method:'wallet_signAuthorization',params:[{chainId:CHAIN,address:DELEGATE,nonce}]});}
-    const out=JSON.stringify({sig,nonce:parseInt(nonce,16),delegate:DELEGATE,account:acct,chainId:91342});
-    log('✅ authorization ditandatangani. Salin baris ini ke chat Begok:\n'+out);
-    try{await navigator.clipboard.writeText(out);log('(sudah tersalin otomatis — tinggal paste)');}catch(e){}
+    if(!sig)throw new Error('wallet_signAuthorization gagal: '+((lastErr&&lastErr.message)||lastErr));
+    resultText=JSON.stringify({sig,nonce,delegate:DELEGATE,account:acct,chainId:91342});
+    log('✅ authorization ditandatangani. Paste baris ini ke chat Begok SEKARANG (jangan transaksi lain dulu):\n'+resultText);
+    copyBtn.style.display='block';
+    try{await navigator.clipboard.writeText(resultText);log('(sudah tersalin otomatis — tinggal paste)');}catch(e){}
+    btn.textContent='Sudah sign ✅';
   }catch(e){
     log('ERROR '+(e.message||e));
     btn.disabled=false;
   }
 };
-// Bila sudah pernah konek, tampilkan status tanpa tap.
 (async()=>{try{
   if(!window.ethereum)return;
   const a=await window.ethereum.request({method:'eth_accounts'});

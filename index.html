@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Numen Delegate Probe (Testnet)</title>
+<style>body{font-family:sans-serif;margin:16px;line-height:1.5}button{display:block;width:100%;padding:14px;margin:10px 0;font-size:16px;border-radius:10px}pre{white-space:pre-wrap;word-break:break-all;background:#111;color:#0f0;padding:12px;border-radius:10px;min-height:120px}</style></head>
+<body>
+<h2>Numen Delegate Probe</h2>
+<p>Testnet GIWA Sepolia (91342) saja. Delegate terbatas: <b>0xeFD4A104C9Eb430c7184A0AD70bEf8C6a4D305B5</b> — hanya kontrak Numen, cap 0,05/tx, 0,06/hari, expiry 22 Des 2026. Buka halaman ini di <b>dApp browser Bitget Wallet</b>, wallet numen giwa.</p>
+<button id="connect">1. Connect + GIWA Sepolia</button>
+<button id="caps">2. Cek wallet_getCapabilities</button>
+<button id="signauth">3. Coba wallet_signAuthorization</button>
+<button id="type4">4. Coba eth_sendTransaction type-4</button>
+<button id="sendcalls">5. Coba wallet_sendCalls (batch 1 call 0 ETH ke diri sendiri)</button>
+<button id="signtx">6. Coba eth_signTransaction (sign saja, tidak broadcast)</button>
+<pre id="log">siap</pre>
+<script>
+const DELEGATE='0xeFD4A104C9Eb430c7184A0AD70bEf8C6a4D305B5';
+const CHAIN='0x1650a'; // 91342
+let acct=null;
+const log=(m)=>{document.getElementById('log').textContent+= '\n'+m;};
+const eth=()=>window.ethereum;
+async function nonceHex(){const r=await fetch('https://sepolia-rpc.giwa.io/',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'eth_getTransactionCount',params:[acct,'latest']})});const j=await r.json();return j.result;}
+document.getElementById('connect').onclick=async()=>{try{
+ if(!eth()){log('ERROR: window.ethereum tidak ada — buka di dApp browser Bitget');return;}
+ const a=await eth().request({method:'eth_requestAccounts'});acct=a[0];log('connected '+acct);
+ try{await eth().request({method:'wallet_switchEthereumChain',params:[{chainId:CHAIN}]});}catch(e){
+   await eth().request({method:'wallet_addEthereumChain',params:[{chainId:CHAIN,chainName:'GIWA Sepolia',nativeCurrency:{name:'ETH',symbol:'ETH',decimals:18},rpcUrls:['https://sepolia-rpc.giwa.io/'],blockExplorerUrls:['https://sepolia-explorer.giwa.io/']}]});
+ }
+ log('chain '+(await eth().request({method:'eth_chainId'})));
+}catch(e){log('connect ERROR '+(e.message||e));}};
+document.getElementById('caps').onclick=async()=>{try{const r=await eth().request({method:'wallet_getCapabilities',params:[acct,[CHAIN]]});log('capabilities '+JSON.stringify(r));}catch(e){log('capabilities ERROR '+(e.message||e));}};
+document.getElementById('signauth').onclick=async()=>{try{const n=await nonceHex();log('nonce '+n);const r=await eth().request({method:'wallet_signAuthorization',params:[{chainId:CHAIN,address:DELEGATE,nonce:n}]});log('signAuthorization OK '+JSON.stringify(r));}catch(e){log('signAuthorization ERROR '+(e.message||e));}};
+document.getElementById('type4').onclick=async()=>{try{const n=await nonceHex();const r=await eth().request({method:'eth_sendTransaction',params:[{from:acct,to:acct,value:'0x0',type:'0x4',authorizationList:[{chainId:CHAIN,address:DELEGATE,nonce:n}]}]});log('type4 tx '+r);}catch(e){log('type4 ERROR '+(e.message||e));}};
+document.getElementById('sendcalls').onclick=async()=>{try{const r=await eth().request({method:'wallet_sendCalls',params:[{version:'2.0.0',chainId:CHAIN,from:acct,atomicRequired:true,calls:[{to:acct,value:'0x0'}]}]});log('sendCalls OK '+JSON.stringify(r));}catch(e){log('sendCalls ERROR '+(e.message||e));}};
+document.getElementById('signtx').onclick=async()=>{try{const n=await nonceHex();const r=await eth().request({method:'eth_signTransaction',params:[{from:acct,to:acct,value:'0x0',nonce:n,chainId:CHAIN}]});log('signTransaction OK '+String(r).slice(0,120));}catch(e){log('signTransaction ERROR '+(e.message||e));}};
+</script></body></html>
